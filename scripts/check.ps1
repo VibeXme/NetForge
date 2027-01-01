@@ -13,6 +13,9 @@ try {
         # Keeps the builder's user name and folders out of the programs.
         $cargo = $env:CARGO_HOME ?? "$HOME\.cargo"
         $clean = "target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=$cargo=cargo', '--remap-path-prefix=$PWD=netforge']"
+        # The same for C code, where long paths come with Windows' short folder names.
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cargo).ShortPath
+        $env:CL = "`"/d1trimfile:$cargo`" `"/d1trimfile:$short`" $env:CL"
         Invoke-Step 'app' { cargo build --release --workspace --config $clean }
         $nsis = "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe", "${env:ProgramFiles(x86)}\NSIS\makensis.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
         if (-not $nsis) { throw 'NSIS is missing. Install it from nsis.sourceforge.io' }
