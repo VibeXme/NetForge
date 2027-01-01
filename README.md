@@ -18,13 +18,27 @@ program uses. Written in Rust with a native window: no web view, no Electron.
 
 ![App Routing](docs/routing.png)
 
+## Browser extension
+
+1. In NetForge, open **Extension Bridge** and click **Connect browsers**.
+2. Click **Show folder** there, then add the extension:
+   - Edge, Chrome, Brave: open `edge://extensions`, `chrome://extensions` or `brave://extensions`, turn on **Developer mode**,
+     choose **Load unpacked** and pick that `extension` folder.
+   - Firefox: open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on**, and pick `manifest.json`. Firefox
+     forgets it when it closes.
+3. Download as usual. Files of 1 MB and more go to NetForge, and it starts if it is closed.
+
+Right-click a link, picture or video and choose **Download with NetForge** to send just that one. For videos, click the NetForge
+icon: it lists what the page has loaded, and **Find video on this page** asks for the qualities. The switches there turn it off
+everywhere or for one site, and **Rules** sets the smallest size, file types and sites that stay in the browser.
+
 ## Requirements
 
 Windows 11, 64-bit. App Routing needs administrator rights once, to install its service. Everything else runs without.
 
 ## Build
 
-You need [Rust](https://rustup.rs) with the MSVC build tools. In PowerShell:
+You need [Rust](https://rustup.rs) with the MSVC build tools. In PowerShell 7:
 
 ```powershell
 .\scripts\fetch-tools.ps1                       # downloads yt-dlp, ffmpeg and 7-Zip into tools\

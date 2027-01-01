@@ -1,3 +1,4 @@
+#Requires -Version 7
 # Builds and tests everything. Run from anywhere. -Installer also makes the setup, which takes some minutes more.
 param([switch]$Installer)
 $ErrorActionPreference = 'Stop'
@@ -9,7 +10,10 @@ try {
     Invoke-Step 'tests' { cargo test --workspace }
     Invoke-Step 'extension' { node --test "extension/rules.test.js" }
     if ($Installer) {
-        Invoke-Step 'app' { cargo build --release --workspace }
+        # Keeps the builder's user name and folders out of the programs.
+        $cargo = $env:CARGO_HOME ?? "$HOME\.cargo"
+        $clean = "target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=$cargo=cargo', '--remap-path-prefix=$PWD=netforge']"
+        Invoke-Step 'app' { cargo build --release --workspace --config $clean }
         $nsis = "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe", "${env:ProgramFiles(x86)}\NSIS\makensis.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
         if (-not $nsis) { throw 'NSIS is missing. Install it from nsis.sourceforge.io' }
         $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+?)"').Groups[1].Value
