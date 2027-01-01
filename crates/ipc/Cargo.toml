@@ -1,0 +1,26 @@
+[package]
+name = "ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "netforge-host"
+path = "src/host.rs"
+
+[dependencies]
+bytes = "1.12.2"
+getrandom = "0.4.4"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.23", features = ["tokio"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sha2 = "0.11.3"
+tokio = { version = "1.55.1", features = ["net", "rt", "time"] }
+windows-registry = "0.101.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "io-util"] }

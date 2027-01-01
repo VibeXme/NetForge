@@ -1,0 +1,23 @@
+[package]
+name = "net-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "netforge-router"
+path = "src/main.rs"
+
+[dependencies]
+multi-nic = { path = "../multi-nic" }
+serde = { version = "1.0.230", features = ["derive"] }
+socket2 = { version = "0.6.7", features = ["all"] }
+serde_json = "1.0.158"
+tokio = { version = "1.55.1", features = ["net", "rt", "time", "io-util", "sync", "macros"] }
+windows-service = "0.8.1"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WindowsFilteringPlatform", "Win32_System_Rpc", "Win32_System_LibraryLoader", "Win32_Networking_WinSock", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Diagnostics_Etw", "Win32_System_Time", "Win32_System_IO"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["rt-multi-thread"] }

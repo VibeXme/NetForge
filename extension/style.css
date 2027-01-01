@@ -1,0 +1,19 @@
+:root { color-scheme: dark; --canvas: #07080a; --surface: #0d0e11; --elevated: #121418; --hover: #181b21; --subtle: rgba(255, 255, 255, 0.07); --strong: rgba(255, 255, 255, 0.14); --main: #e6e8eb; --dim: #8d929b; --ok: #4ade80; --bad: #f87171; }
+[hidden] { display: none !important; }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--surface); color: var(--main); font: 13px/20px "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.02em; }
+button, input, textarea { font: inherit; color: inherit; background: var(--elevated); border: 1px solid var(--subtle); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; }
+button:hover:enabled { background: var(--hover); border-color: var(--strong); }
+button:disabled { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 1px solid #fff9; outline-offset: 1px; }
+.num { font: 12px/20px Consolas, monospace; font-variant-numeric: tabular-nums; }
+.dim { color: var(--dim); }
+.bad { color: var(--bad); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--subtle); }
+.cut { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+input[type="checkbox"] { appearance: none; width: 28px; height: 16px; border-radius: 8px; padding: 1px; border: 1px solid var(--strong); cursor: pointer; flex: none; }
+input[type="checkbox"]::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--dim); transition: transform 140ms cubic-bezier(0.2, 0, 0, 1); }
+input[type="checkbox"]:checked { background: var(--main); }
+input[type="checkbox"]:checked::before { transform: translateX(12px); background: var(--canvas); }
