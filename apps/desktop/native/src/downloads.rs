@@ -67,6 +67,10 @@ fn cells(d: &View) -> String {
 
 impl Gui {
     pub fn downloads_page(&mut self, ui: &mut Ui) {
+        let dropped: Vec<_> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().display().to_string()).collect());
+        for file in dropped {
+            self.start(file, None);
+        }
         let all = ui.max_rect();
         let list = self.downloads.clone();
         let shown = self.open.and_then(|(id, since)| Some((list.iter().find(|d| d.id == id)?, since)));
@@ -79,7 +83,7 @@ impl Gui {
                     ui.vertical_centered(|ui| {
                         head("No downloads yet").size(15.0).show(ui);
                         ui.add_space(4.0);
-                        t("Paste a file or video link at the top, then press Enter.").dim().show(ui);
+                        t("Paste a link to a file, folder, video or torrent at the top, then press Enter.").dim().show(ui);
                     });
                 }
                 for d in list.iter().rev() {

@@ -31,6 +31,8 @@ pub struct Offer {
     /// For pages and streams, as `inspect` listed it.
     pub quality: Option<Value>,
     pub title: Option<String>,
+    /// For files that belong together.
+    pub folder: Option<String>,
     /// The browser has started this download itself, and goes on with it if the app says no.
     pub takeover: bool,
 }

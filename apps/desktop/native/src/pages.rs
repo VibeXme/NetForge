@@ -92,7 +92,7 @@ impl Gui {
             rule(ui);
             ui.add_space(12.0);
             t("3. Download something").medium().show(ui);
-            t("Files over 1 MB now come here. Click the NetForge icon in the browser for videos, and to turn it off for a site.").dim().wrap(ui);
+            t("Files, magnet links and torrents now come here. Click the NetForge icon in the browser for videos, for all files on a page, and to turn it off for a site.").dim().wrap(ui);
         });
         self.bridge = Some(match change {
             Some(Ok(new)) => {

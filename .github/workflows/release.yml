@@ -40,6 +40,7 @@ jobs:
 
           - ffmpeg and ffprobe ``$ffmpeg``, GPL 3. Source: [FFmpeg at $commit](https://github.com/FFmpeg/FFmpeg/tree/$commit), built with [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds)
           - 7-Zip ``$seven``, LGPL with the unRAR restriction. Source: [ip7z/7zip](https://github.com/ip7z/7zip/releases/tag/$seven)
+          - aria2 ``1.37.0``, GPL 2 with the OpenSSL exception. Source: [aria2/aria2](https://github.com/aria2/aria2/releases/tag/release-1.37.0)
           - yt-dlp ``$ytdlp``, Unlicense. Source: [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/$ytdlp)
           "@ | Set-Content notes.md
           # A draft with this tag is used when there is one.

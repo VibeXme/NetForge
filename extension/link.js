@@ -27,6 +27,7 @@ export async function connect(start) {
 
 /** Everything a server may ask for, so that NetForge gets the same answer as the browser. */
 export async function offer(url, referer, more = {}) {
-  const jar = await chrome.cookies.getAll({ url });
+  // Magnet and FTP links have no cookies, and the browser refuses to look for them.
+  const jar = /^https?:/.test(url) ? await chrome.cookies.getAll({ url }) : [];
   return { url, referer: referer || null, userAgent: navigator.userAgent, cookies: jar.map((c) => `${c.name}=${c.value}`).join("; "), ...more };
 }

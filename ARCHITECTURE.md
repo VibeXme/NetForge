@@ -118,13 +118,23 @@ that asked. yt-dlp and ffmpeg reach the internet only through a loopback proxy w
 per run, and that proxy connects through the pinned adapter. They run in a job object, so they end
 with the download. If one adapter fails, the next one continues.
 
+## Torrents, magnet links, FTP and web folders
+
+These go to aria2, one process per download, which is asked and steered over JSON-RPC on loopback with a random key. It is tied
+to **one** adapter's address, because it doesn't say which address got the bytes, and budgets need that. Links and the key reach
+it in files and not in its arguments. A web link that turns out to be a torrent file becomes the torrent: the file moves to
+`.netforge-<id>.part\source.torrent`, and as long as it is there, the download is one of a torrent.
+
+Web folders are the lists that servers such as Apache, nginx and Python make. `folder` reads them, never leaves the folder it was
+given, and adds each file as a download of its own. Store pages are turned into the address of the package.
+
 ## SQLite schema
 
 ```sql
 CREATE TABLE download (
   id INTEGER PRIMARY KEY, url TEXT NOT NULL, headers TEXT NOT NULL, state TEXT NOT NULL, error TEXT,
   path TEXT, size INTEGER, ranges INTEGER, etag TEXT, modified TEXT,
-  options TEXT NOT NULL DEFAULT '{}' -- JSON: quality, title, checksum, cap; added to older files
+  options TEXT NOT NULL DEFAULT '{}' -- JSON: quality, title, name, folder, checksum, cap; added to older files
 );
 -- Chunks can be split while they run, so each one is known by its first byte.
 CREATE TABLE chunk (
@@ -218,6 +228,7 @@ All return `{ version, config, active, rules, problems, error, traffic, probe }`
 | MSVC build tools, Windows SDK | Rust on Windows | part of Visual Studio |
 | egui, eframe (OpenGL) | the window | replaces Tauri, WebView2 and React |
 | yt-dlp, ffmpeg | video pages, HLS, DASH, muxing | run as separate programs |
+| aria2 | torrents, magnet links, FTP | runs as a separate program |
 | NSIS | the installer | `scripts/check.ps1 -Installer` finds it |
 | 7-Zip | 7z, RAR, split archives | full 7z.dll is needed for RAR |
 

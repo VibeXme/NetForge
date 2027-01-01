@@ -1,4 +1,4 @@
-# Puts yt-dlp, ffmpeg and 7-Zip into tools\. Each file is checked before it is used.
+# Puts yt-dlp, ffmpeg, 7-Zip and aria2 into tools\. Each file is checked before it is used.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $tools = [IO.Path]::GetFullPath("$PSScriptRoot\..\tools")
@@ -6,6 +6,7 @@ $ytDlp = '4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6'
 function Test-Hash($file, $hash) { (Test-Path $file) -and (Get-FileHash $file -Algorithm SHA256).Hash -eq $hash }
 
 New-Item -ItemType Directory -Force $tools | Out-Null
+$aria2 = '67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288'
 $sevenHash = '8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49'
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) "netforge-$([guid]::NewGuid())"
@@ -38,6 +39,14 @@ try {
         if ($LASTEXITCODE) { throw '7-Zip could not be unpacked' }
         Copy-Item -Force "$temp\7z\7z.exe", "$temp\7z\7z.dll" $tools
         Copy-Item -Force "$temp\7z\License.txt" "$tools\7zip-license.txt"
+    }
+    if (-not ((Test-Path "$tools\aria2c.exe") -and (Test-Path "$tools\aria2-license.txt"))) {
+        $name = 'aria2-1.37.0-win-64bit-build1'
+        Invoke-WebRequest -UseBasicParsing "https://github.com/aria2/aria2/releases/download/release-1.37.0/$name.zip" -OutFile "$temp\aria2.zip"
+        if (-not (Test-Hash "$temp\aria2.zip" $aria2)) { throw 'aria2 has the wrong checksum' }
+        Expand-Archive "$temp\aria2.zip" "$temp\aria2"
+        Copy-Item -Force "$temp\aria2\$name\aria2c.exe" $tools
+        Get-Content "$temp\aria2\$name\COPYING", "$temp\aria2\$name\LICENSE.OpenSSL" | Set-Content "$tools\aria2-license.txt"
     }
 } finally { Remove-Item -Recurse -Force $temp }
 Write-Host "Ready: $((Get-ChildItem $tools -Filter *.exe).Name -join ', ')"

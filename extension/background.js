@@ -1,5 +1,5 @@
 import { connect, offer } from "./link.js";
-import { DEFAULTS, mediaKind, sizeOf, wants } from "./rules.js";
+import { DEFAULTS, mediaKind, sizeOf, skipsSite, typeOf, wants } from "./rules.js";
 
 const prefs = () => chrome.storage.local.get(DEFAULTS);
 
@@ -21,17 +21,19 @@ async function take(item) {
   try {
     await chrome.downloads.pause(item.id);
   } catch {
-    return; // it finished already
+    // It finished already. That is fine for a small file, but a torrent file is only the start.
+    if (typeOf(name) !== "torrent") return;
   }
   try {
     const call = await connect(true);
     await call("downloads", await offer(url, item.referrer, { filename: name, size: size < 0 ? null : size, takeover: true }));
   } catch (e) {
     console.warn("NetForge left this one to the browser:", e.message);
-    await chrome.downloads.resume(item.id);
+    await chrome.downloads.resume(item.id).catch(() => {});
     return;
   }
   await chrome.downloads.cancel(item.id);
+  await chrome.downloads.removeFile(item.id).catch(() => {}); // there only if it had finished
   await chrome.downloads.erase({ id: item.id });
   await flash("✓");
 }
@@ -46,6 +48,42 @@ if (chrome.downloads.onDeterminingFilename) {
   // Firefox also reports old downloads here when it starts.
   chrome.downloads.onCreated.addListener((item) => item.state === "in_progress" && take(item));
 }
+
+// ---- Magnet links that were clicked, and lists of files from the popup
+
+/** Sends each link, and returns how many NetForge took. */
+async function takeAll(urls, page, folder) {
+  const call = await connect(true);
+  let n = 0;
+  for (const url of urls) {
+    try {
+      await call("downloads", await offer(url, page, { folder }));
+      n++;
+    } catch (e) {
+      console.warn("NetForge didn't take", url, e.message);
+    }
+  }
+  return n;
+}
+
+async function takeMagnet(url, page) {
+  const { on, skipSites } = await prefs();
+  if (!on || skipsSite(page, skipSites)) return false;
+  await (await connect(true))("downloads", await offer(url, null));
+  await flash("✓");
+  return true;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, answer) => {
+  if (message.magnet) {
+    // Pages can't send this, but a broken one shouldn't get anything else through.
+    if (!/^magnet:/i.test(message.magnet)) return;
+    takeMagnet(message.magnet, sender.url ?? "").then(answer, () => answer(false));
+  } else if (message.urls && sender.url?.startsWith(chrome.runtime.getURL(""))) {
+    takeAll(message.urls, message.page, message.folder).then((count) => answer({ count }), (e) => answer({ error: e.message }));
+  } else return;
+  return true; // the answer comes later
+});
 
 async function flash(text) {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });

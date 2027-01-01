@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use dl_engine::{AdapterPrefs, AppPrefs, Budget, Config, Engine, Found, Options, Period, Quality, Request, State, View};
 use multi_nic::{Adapter, AdapterSource, Kind};
+use sha1::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -476,6 +477,145 @@ async fn videos_and_streams() {
     until(&r.engine, id, |v| v.done > 0).await;
     r.engine.remove(id).await.unwrap();
     assert!(!r.dir.path().join(format!("files/.netforge-{id}.part")).exists());
+}
+
+/// Hands out one file over FTP, as far as aria2 asks.
+async fn ftp(data: Vec<u8>) -> SocketAddr {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            let data = data.clone();
+            tokio::spawn(async move {
+                let (r, mut w) = s.into_split();
+                let mut lines = BufReader::new(r).lines();
+                let (mut pasv, mut from) = (None, 0);
+                w.write_all(b"220 hi\r\n").await?;
+                while let Some(line) = lines.next_line().await? {
+                    let (verb, rest) = line.split_once(' ').unwrap_or((&line, ""));
+                    let say = match verb {
+                        "USER" => "331 password".into(),
+                        "PASS" => if rest == "secret" { "230 in".into() } else { "530 no".into() },
+                        "PWD" => "257 \"/\"".into(),
+                        "CWD" => "250 ok".into(),
+                        "SIZE" => format!("213 {}", data.len()),
+                        "MDTM" => "550 no".into(),
+                        "REST" => { from = rest.parse().unwrap(); "350 ok".into() }
+                        "PASV" => {
+                            let d = TcpListener::bind("127.0.0.1:0").await?;
+                            let port = d.local_addr()?.port();
+                            pasv = Some(d);
+                            format!("227 x (127,0,0,1,{},{})", port >> 8, port & 255)
+                        }
+                        "RETR" => {
+                            w.write_all(b"150 go\r\n").await?;
+                            let (mut d, _) = pasv.take().unwrap().accept().await?;
+                            let _ = d.write_all(&data[from..]).await;
+                            "226 done".into()
+                        }
+                        _ => "200 ok".to_string(),
+                    };
+                    w.write_all(format!("{say}\r\n").as_bytes()).await?;
+                }
+                io::Result::Ok(())
+            });
+        }
+    });
+    at
+}
+
+/// Needs the real aria2, which also plays the other side here.
+#[tokio::test(flavor = "multi_thread")]
+async fn torrents_magnets_and_ftp() {
+    let made = tempfile::tempdir().unwrap();
+    let data = bytes(3_000_000);
+    std::fs::create_dir_all(made.path().join("Set/sub")).unwrap();
+    std::fs::write(made.path().join("Set/a.bin"), &data[..1_000_000]).unwrap();
+    std::fs::write(made.path().join("Set/sub/b.bin"), &data[1_000_000..]).unwrap();
+    let r = rig(LIKE_A()).await;
+    let seeder = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let text = |s: &str| [format!("{}:", s.len()).as_bytes(), s.as_bytes()].concat();
+    let hashes: Vec<u8> = data.chunks(1 << 18).flat_map(sha1::Sha1::digest).collect();
+    let info = [b"d5:filesl".to_vec(), b"d6:lengthi1000000e4:pathl5:a.binee".to_vec(), b"d6:lengthi2000000e4:pathl3:sub5:b.binee".to_vec(), b"e".to_vec(),
+        text("name"), text("Set"), b"12:piece lengthi262144e6:pieces".to_vec(), format!("{}:", hashes.len()).into(), hashes, b"e".to_vec()].concat();
+    let tracker = format!("http://{}/announce", r.at);
+    let torrent = [b"d".to_vec(), text("announce"), text(&tracker), text("info"), info.clone(), b"e".to_vec()].concat();
+    let peer = [&[127, 0, 0, 1][..], &seeder.to_be_bytes()].concat();
+    let peers = [b"d8:intervali60e5:peers6:".to_vec(), peer, b"e".to_vec()].concat();
+    {
+        let mut rules = r.rules.lock().unwrap();
+        rules.pages.insert("announce".into(), ("text/plain", peers));
+        rules.pages.insert("set.torrent".into(), ("application/x-bittorrent", torrent.clone()));
+    }
+    let file = made.path().join("Set.torrent");
+    std::fs::write(&file, &torrent).unwrap();
+    let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools");
+    let _seeder = tokio::process::Command::new(tools.join("aria2c.exe"))
+        .args(["--no-conf", "--quiet", "--seed-ratio=0.0", "--check-integrity=true", "--enable-dht=false", "--interface=127.0.0.1", "--max-overall-upload-limit=1500K"])
+        .arg(format!("--listen-port={seeder}")).arg("--dir").arg(made.path()).arg(&file).kill_on_drop(true).spawn().unwrap();
+
+    let whole = |v: &View| {
+        let p = v.path.as_ref().unwrap();
+        assert_eq!([std::fs::read(p.join("a.bin")).unwrap(), std::fs::read(p.join("sub/b.bin")).unwrap()].concat(), data, "wrong bytes");
+        assert_eq!((v.size, v.done), (Some(3_000_000), 3_000_000));
+    };
+    let add = async |url: String| r.engine.add(Request { url, ..Default::default() }).await.unwrap();
+    let ended = |v: &View| matches!(v.state, State::Done | State::Failed);
+
+    // A link to a torrent file, paused on the way.
+    let id = add(format!("http://{}/Set.torrent", r.at)).await;
+    until(&r.engine, id, |v| v.size == Some(3_000_000) && v.done > 300_000).await;
+    r.engine.pause(id).await.unwrap();
+    assert!(r.engine.list().await[0].done < 3_000_000, "it ended before the pause");
+    r.engine.resume(id).await.unwrap();
+    let v = until(&r.engine, id, ended).await;
+    assert_eq!((v.state, &v.error, v.name.as_str()), (State::Done, &None, "Set"));
+    whole(&v);
+
+    // A file on this PC, then a magnet link, which beside it needs another name.
+    let id = add(format!("\"{}\"", file.display())).await;
+    let v = until(&r.engine, id, ended).await;
+    assert_eq!((v.state, &v.error), (State::Done, &None));
+    whole(&v);
+    let hash = sha1::Sha1::digest(&info).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let id = add(format!("magnet:?xt=urn:btih:{hash}&dn=My%20set&tr={}", tracker.replace(':', "%3A").replace('/', "%2F"))).await;
+    assert_eq!(r.engine.list().await.last().unwrap().name, "My set");
+    let v = until(&r.engine, id, ended).await;
+    assert_eq!((v.state, &v.error), (State::Done, &None));
+    whole(&v);
+
+    let at = ftp(data.clone()).await;
+    let id = add(format!("ftp://me:secret@{at}/some%20file.bin")).await;
+    assert_eq!(finish(&r.engine, id, &data).await.name, "some file.bin");
+    let id = add(format!("ftp://me:wrong@{at}/x.bin")).await;
+    assert_eq!(until(&r.engine, id, ended).await.state, State::Failed);
+    r.engine.remove(id).await.unwrap();
+
+    let mut names: Vec<_> = std::fs::read_dir(r.dir.path().join("files")).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["Set", "Set (1)", "Set (2)", "some file.bin"], "something was left behind");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_folders_keep_their_shape() {
+    let page = |links: &str| ("text/html", format!("<html><title>Index of /pub</title><a href=\"../\">up</a>{links}</html>").into_bytes());
+    let pages = [
+        ("pub/".into(), page("<a href=\"a.txt\">a</a><a href=\"sub/\">s</a>")), ("pub/sub/".into(), page("<a href=\"b%20c.txt\">b</a>")),
+        ("pub/a.txt".into(), ("text/plain", b"one".to_vec())), ("pub/sub/b%20c.txt".into(), ("text/plain", b"two".to_vec())),
+        ("shop/".into(), ("text/html", b"<title>Shop</title><a href=\"x.zip\">x</a>".to_vec())),
+    ].into();
+    let r = rig(Rules { pages, ..LIKE_A() }).await;
+    let Some(Found::Folder { name, files }) = r.engine.folder(&format!("http://{}/pub/", r.at), vec![]).await.unwrap() else { panic!() };
+    assert_eq!((name.as_str(), files.len()), ("pub", 2));
+    assert!(r.engine.folder(&format!("http://{}/shop/", r.at), vec![]).await.unwrap().is_none());
+    assert_eq!(r.engine.add_folder(files, vec![]).await.unwrap(), 2);
+    for v in r.engine.list().await {
+        until(&r.engine, v.id, |v| v.state == State::Done).await;
+    }
+    let at = r.dir.path().join("files/pub");
+    assert_eq!((std::fs::read(at.join("a.txt")).unwrap(), std::fs::read(at.join("sub/b c.txt")).unwrap()), (b"one".to_vec(), b"two".to_vec()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

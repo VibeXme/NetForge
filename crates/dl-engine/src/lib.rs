@@ -17,6 +17,7 @@ use url::Url;
 
 mod http;
 mod limit;
+mod links;
 mod media;
 mod name;
 mod pace;
@@ -24,6 +25,7 @@ pub mod plan;
 mod prefs;
 mod proxy;
 mod store;
+mod swarm;
 
 pub use media::{Page, Quality, Track};
 pub use prefs::{AdapterPrefs, AppPrefs, Budget, Period};
@@ -102,7 +104,7 @@ impl State {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The folder with yt-dlp and ffmpeg.
+    /// The folder with yt-dlp, ffmpeg and aria2.
     pub tools: PathBuf,
     /// For each adapter.
     pub connections: usize,
@@ -124,6 +126,8 @@ pub struct Options {
     pub title: Option<String>,
     /// The browser's name for the file, which goes before the server's.
     pub name: Option<String>,
+    /// Below the download folder, for files that belong together.
+    pub folder: Option<String>,
     /// SHA-256 or MD5, in hex.
     pub checksum: Option<String>,
     /// Bytes per second; 0 means no cap.
@@ -145,6 +149,14 @@ pub struct Request {
 pub enum Found {
     File { name: String, size: Option<u64> },
     Page(Page),
+    Folder { name: String, files: Vec<Item> },
+}
+
+/// A file in a web folder.
+#[derive(Clone, Debug, Serialize)]
+pub struct Item {
+    pub url: String,
+    pub folder: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -280,9 +292,17 @@ fn start_waiting(inner: &Arc<Inner>, jobs: &mut Running) {
     }
 }
 
-fn web_link(text: &str) -> Result<Url> {
-    let url = Url::parse(text.trim()).map_err(|_| Error::Input("that isn't a link"))?;
-    if matches!(url.scheme(), "http" | "https") { Ok(url) } else { Err(Error::Input("only http and https links work so far")) }
+/// A file, or a folder with all that is in it.
+fn files(path: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_dir() {
+        return Ok(vec![(path.into(), meta.len())]);
+    }
+    let mut all = vec![];
+    for entry in path.read_dir()? {
+        all.extend(files(&entry?.path())?);
+    }
+    Ok(all)
 }
 
 impl Engine {
@@ -348,12 +368,31 @@ impl Engine {
     }
 
     pub async fn add(&self, mut request: Request) -> Result<i64> {
-        let url = web_link(&request.url)?;
-        if let Some(sum) = &mut request.options.checksum {
+        let mut url = links::parse(&request.url)?;
+        let options = &mut request.options;
+        if let Some(sum) = &mut options.checksum {
             *sum = tidy_sum(sum)?;
+        }
+        options.folder = options.folder.as_deref().map(links::safe_folder).filter(|f| !f.is_empty());
+        let mut torrent = None;
+        if let Some((package, name)) = links::extension(&url) {
+            url = package;
+            options.name = Some(name);
+            request.headers.clear();
+        } else if !links::is_web(&url) {
+            if let Ok(path) = url.to_file_path() {
+                torrent = Some(std::fs::read(path).map_err(disk)?);
+            }
+            options.title = Some(links::title(&url));
+            (options.name, options.quality) = (None, None);
+            request.headers.clear();
         }
         let mut jobs = self.jobs.lock().await;
         let id = self.inner.store.add(url.as_str(), &request.headers, &request.options).await?;
+        if let Some(bytes) = torrent {
+            let to = self.inner.torrent(id);
+            std::fs::create_dir_all(to.parent().unwrap()).and_then(|_| std::fs::write(&to, bytes)).map_err(disk)?;
+        }
         let limiter = Arc::new(Limiter::new(request.options.cap));
         let live = Live { state: State::Queued, error: None, path: None, probe: None, board: Board::new(vec![], false), options: request.options, stage: None };
         let job = Arc::new(Job { id, limiter, target: Target::new(url, request.headers), live: Mutex::new(live), changed: Notify::new() });
@@ -364,6 +403,16 @@ impl Engine {
 
     /// Finds out whether a link is a file, or a page with something to watch.
     pub async fn inspect(&self, link: &str, headers: Vec<(String, String)>) -> Result<Found> {
+        let url = links::parse(link)?;
+        if let Some((_, name)) = links::extension(&url) {
+            return Ok(Found::File { name, size: None });
+        }
+        if !links::is_web(&url) {
+            return Ok(Found::File { name: links::title(&url), size: None });
+        }
+        if let Some(folder) = self.folder(link, headers.clone()).await? {
+            return Ok(folder);
+        }
         let (adapter, target, probe, file) = self.look(link, headers).await?;
         if let Some((name, size)) = file {
             return Ok(Found::File { name, size });
@@ -376,6 +425,57 @@ impl Engine {
             (Err(_), Err(e)) => Err(e),
             (Err(e), Ok(_)) => Err(e),
         }
+    }
+
+    /// Everything in a folder that the server itself lists, or none if the link isn't one.
+    pub async fn folder(&self, link: &str, headers: Vec<(String, String)>) -> Result<Option<Found>> {
+        const PAGES: usize = 500;
+        const FILES: usize = 5000;
+        let url = links::parse(link)?;
+        if !links::is_web(&url) || !url.path().ends_with('/') {
+            return Ok(None);
+        }
+        let adapter = self.inner.allowed().into_iter().next().ok_or_else(|| self.inner.no_way())?;
+        let mut client = self.inner.client(&adapter);
+        let (mut root, mut list, mut open, mut seen) = (None, vec![], vec![url.clone()], HashSet::from([url.clone()]));
+        while let Some(page) = open.pop() {
+            let target = Target::new(page, headers.clone());
+            let answer = http::whole(&mut client, &target).await;
+            let text = match answer {
+                Ok(r) => timeout(Duration::from_secs(30), http_body_util::Limited::new(r.into_body(), 8 << 20).collect()).await.ok().and_then(|b| b.ok()),
+                Err(_) => None,
+            };
+            let text = text.map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned()).filter(|t| links::is_listing(t));
+            let Some(text) = text else {
+                if root.is_none() {
+                    return Ok(None);
+                }
+                // Loading the rest without a word would look complete.
+                return Err(Error::Input("a folder inside this one can't be read"));
+            };
+            let at = target.resolved.lock().unwrap().clone();
+            let root = &*root.get_or_insert_with(|| at.clone());
+            let (files, folders) = links::inside(&text, &at, root);
+            list.extend(files.into_iter().map(|f| Item { folder: links::place(&f, root), url: f.into() }));
+            open.extend(folders.into_iter().filter(|f| seen.insert(f.clone())));
+            if list.len() > FILES || seen.len() > PAGES {
+                return Err(Error::Input("this folder has more than 5000 files or 500 folders. Open one inside it"));
+            }
+        }
+        let root = root.unwrap_or(url);
+        Ok(Some(Found::Folder { name: links::place(&root, &root), files: list }))
+    }
+
+    /// Returns how many downloads that makes.
+    pub async fn add_folder(&self, files: Vec<Item>, headers: Vec<(String, String)>) -> Result<usize> {
+        let n = files.len();
+        if n == 0 {
+            return Err(Error::Input("this folder is empty"));
+        }
+        for Item { url, folder } in files {
+            self.add(Request { url, headers: headers.clone(), options: Options { folder: Some(folder), ..Default::default() } }).await?;
+        }
+        Ok(n)
     }
 
     /// Checks that a link gives NetForge the same file as it gave the browser. Links that work
@@ -392,7 +492,10 @@ impl Engine {
     /// The server's first answer, and the file's name and size unless it is a page or a stream.
     #[allow(clippy::type_complexity, reason = "used right above only")]
     async fn look(&self, link: &str, headers: Vec<(String, String)>) -> Result<(Adapter, Target, Result<Probe>, Option<(String, Option<u64>)>)> {
-        let url = web_link(link)?;
+        let url = links::parse(link)?;
+        if !links::is_web(&url) {
+            return Err(Error::Input("that isn't a web link"));
+        }
         let adapter = self.inner.allowed().into_iter().next().ok_or_else(|| self.inner.no_way())?;
         let target = Target::new(url.clone(), headers);
         let probe = http::probe(&mut self.inner.client(&adapter), &target).await;
@@ -605,9 +708,9 @@ fn view(job: &Job) -> View {
         name: file.or_else(|| l.options.title.clone()).unwrap_or_else(|| job.target.original.to_string()),
         url: job.target.original.to_string(),
         path: l.path.clone(),
-        // For videos it is yt-dlp's estimate of the streams so far.
+        // For videos it is yt-dlp's estimate of the streams so far, for torrents aria2's number.
         size: l.probe.as_ref().and_then(|p| p.size).or_else(|| {
-            let known = l.options.quality.is_some() && !l.board.chunks.is_empty() && l.board.chunks.iter().all(|c| c.len != u64::MAX);
+            let known = !l.board.chunks.is_empty() && l.board.chunks.iter().all(|c| c.len != u64::MAX);
             known.then(|| l.board.chunks.iter().map(|c| c.len).sum())
         }),
         done: l.board.done(),
@@ -692,9 +795,20 @@ impl Inner {
         Ok(())
     }
 
-    /// Where yt-dlp keeps the unfinished streams of a download.
+    /// Where yt-dlp and aria2 keep the unfinished files of a download.
     fn parts(&self, id: i64) -> PathBuf {
         self.dir.join(format!(".netforge-{id}.part"))
+    }
+
+    /// There while the download is one of a torrent, whatever link led to it.
+    fn torrent(&self, id: i64) -> PathBuf {
+        self.parts(id).join("source.torrent")
+    }
+
+    fn place(&self, options: &Options) -> Result<PathBuf> {
+        let dir = options.folder.as_ref().map_or_else(|| self.dir.clone(), |f| self.dir.join(f));
+        std::fs::create_dir_all(&dir).map_err(disk)?;
+        Ok(dir)
     }
 
     fn client(&self, adapter: &Adapter) -> Client {
@@ -716,7 +830,8 @@ async fn run(inner: Arc<Inner>, job: Arc<Job>) {
     let quality = job.live.lock().unwrap().options.quality;
     let result = loop {
         let end = match quality {
-            Some(q) => watch(&inner, &job, q).await,
+            Some(_) => watch(&inner, &job, quality).await,
+            None if !links::is_web(&job.target.original) || inner.torrent(job.id).exists() => watch(&inner, &job, None).await,
             None => download(&inner, &job).await,
         };
         match end {
@@ -796,7 +911,7 @@ async fn prepare(inner: &Inner, job: &Job) -> Result<(Arc<File>, Probe)> {
             let _one = inner.naming.lock().unwrap();
             let server = || name::pick(probe.disposition.as_deref(), &job.target.resolved.lock().unwrap());
             let wanted = l.options.name.as_deref().map_or_else(server, name::safe);
-            let path = name::free(&inner.dir, &wanted, |p| !p.exists() && !name::part(p).exists());
+            let path = name::free(&inner.place(&l.options)?, &wanted, |p| !p.exists() && !name::part(p).exists());
             File::create_new(name::part(&path)).map_err(disk)?;
             path
         }
@@ -888,10 +1003,25 @@ async fn download(inner: &Arc<Inner>, job: &Arc<Job>) -> Result<()> {
     drop(file);
     let part = name::part(job.live.lock().unwrap().path.as_ref().unwrap());
     check(job, part.clone()).await?;
+    if links::is_torrent(&job.live.lock().unwrap().path.as_ref().unwrap().to_string_lossy()) && std::fs::read(&part).map_err(disk)?.first() == Some(&b'd') {
+        become_torrent(inner, job, &part)?;
+        return watch(inner, job, None).await;
+    }
     settle(inner, job, &part, size)
 }
 
-/// Gives the finished file its real name. Not async, so a pause can't come between that and the new state.
+/// The link gave a torrent file, and what it describes is what the user wants.
+fn become_torrent(inner: &Inner, job: &Job, file: &Path) -> Result<()> {
+    let to = inner.torrent(job.id);
+    std::fs::create_dir_all(to.parent().unwrap()).map_err(disk)?;
+    let mut l = job.live.lock().unwrap();
+    std::fs::rename(file, &to).map_err(disk)?;
+    l.options.title = l.path.take().and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned()));
+    (l.options.name, l.options.checksum, l.probe, l.board) = (None, None, None, Board::new(vec![], false));
+    Ok(())
+}
+
+/// Gives the finished file or folder its real name. Not async, so a pause can't come between that and the new state.
 fn settle(inner: &Inner, job: &Job, from: &Path, size: u64) -> Result<()> {
     let _one = inner.naming.lock().unwrap();
     let mut l = job.live.lock().unwrap();
@@ -902,9 +1032,11 @@ fn settle(inner: &Inner, job: &Job, from: &Path, size: u64) -> Result<()> {
         Some(n) if own.is_none() => format!("{n}.{}", file.extension().unwrap_or_default().to_string_lossy()),
         _ => file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
     };
-    let to = name::free(&inner.dir, &name::safe(&wanted), |p| !p.exists() && (Some(p) == own.as_deref() || !name::part(p).exists()));
+    let to = name::free(&inner.place(&l.options)?, &name::safe(&wanted), |p| !p.exists() && (Some(p) == own.as_deref() || !name::part(p).exists()));
     std::fs::rename(from, &to).map_err(disk)?;
-    mark_from_web(&to);
+    for (file, _) in files(&to).unwrap_or_default() {
+        mark_from_web(&file);
+    }
     let unknown = Probe { size: None, ranges: false, etag: None, modified: None, disposition: None, kind: None };
     l.probe.get_or_insert(unknown).size = Some(size);
     l.path = Some(to);
@@ -912,8 +1044,9 @@ fn settle(inner: &Inner, job: &Job, from: &Path, size: u64) -> Result<()> {
     Ok(())
 }
 
-/// A video or audio page. Each try uses one adapter, as many sites tie their links to one address.
-async fn watch(inner: &Arc<Inner>, job: &Arc<Job>, quality: Quality) -> Result<()> {
+/// A video or audio page, or without a quality a torrent or FTP file. Each try uses one adapter,
+/// as many sites tie their links to one address, and aria2 doesn't say which one got the bytes.
+async fn watch(inner: &Arc<Inner>, job: &Arc<Job>, quality: Option<Quality>) -> Result<()> {
     let dir = inner.parts(job.id);
     std::fs::create_dir_all(&dir).map_err(disk)?;
     let mut tried = HashSet::new();
@@ -935,9 +1068,13 @@ async fn watch(inner: &Arc<Inner>, job: &Arc<Job>, quality: Quality) -> Result<(
             return Err(last);
         };
         tried.insert(adapter.id.clone());
-        match watch_through(inner, job, quality, &dir, &adapter).await {
+        let end = match quality {
+            Some(q) => watch_through(inner, job, q, &dir, &adapter).await,
+            None => swarm_through(inner, job, &dir, &adapter).await,
+        };
+        match end {
             Ok(file) => {
-                let size = file.metadata().map_err(disk)?.len();
+                let size = files(&file).map_err(disk)?.iter().map(|f| f.1).sum();
                 check(job, file.clone()).await?;
                 settle(inner, job, &file, size)?;
                 // Only leftovers of a finished download are in there now.
@@ -1001,6 +1138,61 @@ async fn watch_through(inner: &Arc<Inner>, job: &Arc<Job>, quality: Quality, dir
     }
     // Only a file that yt-dlp put in its own folder counts.
     finished.filter(|f| f.starts_with(dir) && f.is_file()).ok_or_else(|| Error::Media("yt-dlp finished without a file".into()))
+}
+
+async fn swarm_through(inner: &Arc<Inner>, job: &Arc<Job>, dir: &Path, adapter: &Adapter) -> Result<PathBuf> {
+    let (data, torrent) = (dir.join("data"), inner.torrent(job.id));
+    std::fs::create_dir_all(&data).map_err(disk)?;
+    let ip: std::net::IpAddr = adapter.ipv4.first().map(|ip| (*ip).into()).or(adapter.ipv6.first().map(|ip| (*ip).into())).ok_or_else(|| inner.no_way())?;
+    if !ip.is_loopback() && swarm::is_cut_off(ip).await {
+        return Err(Error::Network("this connection can't reach the internet".into()));
+    }
+    let aria = swarm::Aria::start(&inner.config.tools, dir, &data, torrent.exists().then_some(&*torrent), job.target.original.as_str(), ip).await?;
+    let mut limits = inner.limits(&adapter.id);
+    limits.push(job.limiter.clone());
+    let before = job.live.lock().unwrap().board.done();
+    let (mut gid, mut seen, mut cap, mut moved) = (String::new(), 0, 0, Instant::now());
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    for round in 0..=u64::MAX {
+        tick.tick().await;
+        let wanted = limits.iter().fold(0, |c, l| lower(c, l.rate()));
+        if wanted != cap {
+            aria.limit(wanted).await?;
+            cap = wanted;
+        }
+        if let Some(s) = aria.status().await? {
+            if s.gid != gid {
+                // What an earlier run has loaded is counted already.
+                (gid, seen) = (s.gid, before.min(s.done));
+            }
+            let new = s.done.saturating_sub(seen);
+            inner.used(&adapter.id, new);
+            {
+                let mut l = job.live.lock().unwrap();
+                l.board.chunks = vec![Chunk { start: 0, len: s.total.unwrap_or(u64::MAX), done: s.done, adapter: Some(adapter.id.clone()) }];
+                l.board.credit(&adapter.id, new);
+                l.board.sample(0.5);
+            }
+            if s.done != seen {
+                (seen, moved) = (s.done, Instant::now());
+            }
+            if let Some(file) = s.finished {
+                inner.save_usage().await?;
+                return Ok(file);
+            }
+            // People come and go, so this takes more patience than a server.
+            if moved.elapsed() > inner.config.give_up * 5 {
+                return Err(Error::Network(if s.torrent { "nobody who has this torrent is online now" } else { "the server stopped sending" }.into()));
+            }
+        }
+        if round % 2 == 1 {
+            inner.save_usage().await?;
+            if !inner.allowed().iter().any(|a| a.id == adapter.id) {
+                return Err(Error::Network("the connection went away".into()));
+            }
+        }
+    }
+    unreachable!()
 }
 
 /// Lets Windows warn before a downloaded program runs, as it does for browsers.

@@ -196,11 +196,11 @@ pub async fn fetch(tools: &Path, proxy: &str, target: &Target, quality: Quality,
 }
 
 /// Ends yt-dlp together with everything it started. Killing only the first process would leave the rest running.
-struct Group(#[cfg(windows)] #[allow(dead_code, reason = "closing it ends the programs")] std::os::windows::io::OwnedHandle);
+pub struct Group(#[cfg(windows)] #[allow(dead_code, reason = "closing it ends the programs")] std::os::windows::io::OwnedHandle);
 
 impl Group {
     #[cfg(windows)]
-    fn around(child: &Child) -> Result<Self> {
+    pub fn around(child: &Child) -> Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::*;
         unsafe {
@@ -212,7 +212,7 @@ impl Group {
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             let size = size_of_val(&limits) as u32;
-            let process = child.raw_handle().ok_or_else(|| media("yt-dlp ended at once"))?;
+            let process = child.raw_handle().ok_or_else(|| media("the program ended at once"))?;
             if SetInformationJobObject(job.as_raw_handle() as _, JobObjectExtendedLimitInformation, &limits as *const _ as *const _, size) == 0
                 || AssignProcessToJobObject(job.as_raw_handle() as _, process as _) == 0
             {
@@ -223,7 +223,7 @@ impl Group {
     }
 
     #[cfg(not(windows))]
-    fn around(_: &Child) -> Result<Self> {
+    pub fn around(_: &Child) -> Result<Self> {
         Ok(Group())
     }
 }

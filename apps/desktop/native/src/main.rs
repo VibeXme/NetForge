@@ -216,6 +216,26 @@ fn wait_for_others(event: isize, ctx: egui::Context) {
     });
 }
 
+/// eframe closes only while it draws, which a minimized window never does, so closing it from the taskbar did nothing.
+fn close_while_minimized(window: &impl raw_window_handle::HasWindowHandle) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, ShowWindow, WM_CLOSE};
+    unsafe extern "system" fn watch(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // SAFETY: Windows calls this with its own values, on the window's thread.
+        unsafe {
+            if message == WM_CLOSE && IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            DefSubclassProc(window, message, w, l)
+        }
+    }
+    if let Ok(raw_window_handle::RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) {
+        // SAFETY: this runs on the window's thread, and `watch` stays valid as long as the program runs.
+        unsafe { SetWindowSubclass(h.hwnd.get() as _, Some(watch), 1, 0) };
+    }
+}
+
 /// Where Windows keeps this user's downloads, also when they moved the folder.
 fn download_dir() -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -265,6 +285,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions { viewport, centered: true, persist_window: false, ..Default::default() };
     let done = eframe::run_native("NetForge", options, Box::new(move |cc| {
         kit::setup(&cc.egui_ctx);
+        close_while_minimized(cc);
         wait_for_others(event, cc.egui_ctx.clone());
         Ok(Box::new(start(&cc.egui_ctx, data, rt)?))
     }));

@@ -26,6 +26,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 url = "2.5.9"
 
 [dev-dependencies]
+sha1 = "0.11.0"
 socket2 = "0.6.7"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tempfile = "3.27.0"

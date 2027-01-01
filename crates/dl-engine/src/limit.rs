@@ -26,6 +26,10 @@ impl Limiter {
         }
     }
 
+    pub fn rate(&self) -> u64 {
+        self.0.lock().unwrap().rate
+    }
+
     /// Books `bytes`, and returns when they are paid for.
     fn book(&self, bytes: u64, now: Instant) -> (Instant, u64) {
         let mut s = self.0.lock().unwrap();

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use dl_engine::{Options, Request};
+use dl_engine::{Found, Options, Request};
 use ipc::install::Installer;
 use ipc::server::{Call, Offer, serve};
 use ipc::{Bridge, data_dir};
@@ -108,10 +108,15 @@ async fn take(app: &App, call: Call) -> Result<Value, String> {
                 app.engine.same_file(&offer.url, offer.headers(), offer.size).await.map_err(text)?;
             }
             let headers = offer.headers();
-            let Offer { url, filename, title, quality, .. } = offer;
+            if !offer.takeover && offer.quality.is_none()
+                && let Some(Found::Folder { files, .. }) = app.engine.folder(&offer.url, headers.clone()).await.map_err(text)?
+            {
+                return Ok(json!({ "count": app.engine.add_folder(files, headers).await.map_err(text)? }));
+            }
+            let Offer { url, filename, title, quality, folder, .. } = offer;
             let quality = quality.map(serde_json::from_value).transpose().map_err(text)?;
             let name = filename.filter(|n| !n.is_empty());
-            let id = app.engine.add(Request { url, headers, options: Options { quality, title, name, ..Default::default() } }).await.map_err(text)?;
+            let id = app.engine.add(Request { url, headers, options: Options { quality, title, name, folder, ..Default::default() } }).await.map_err(text)?;
             Ok(json!({ "id": id }))
         }
     }

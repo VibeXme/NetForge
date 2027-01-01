@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use archiver::{Extract, Place};
-use dl_engine::{AdapterPrefs, AppPrefs, Found, Options, Quality, Request, State, Track, View as Download};
+use dl_engine::{AdapterPrefs, AppPrefs, Found, Item, Options, Quality, Request, State, Track, View as Download};
 use eframe::egui::{self, Align, Align2, Area, Color32, Context, CursorIcon, Frame, Id, Key, Modal, Modifiers, Order, Pos2, Rect, ResizeDirection, ScrollArea, Sense, Stroke, TextureHandle, Ui, ViewportCommand, WidgetInfo, Role, pos2, vec2};
 use multi_nic::Kind;
 use net_router::rules::{Config, DEFAULT, Rule};
@@ -47,6 +47,7 @@ struct QuickAdd {
     busy: bool,
     error: String,
     page: Option<(String, String, Vec<Track>)>,
+    folder: Option<(String, Vec<Item>)>,
     more: bool,
     checksum: String,
     cap: u64,
@@ -55,7 +56,7 @@ struct QuickAdd {
 
 impl QuickAdd {
     fn close(&mut self) {
-        (self.page, self.more) = (None, false);
+        (self.page, self.folder, self.more) = (None, None, false);
         self.error.clear();
     }
 }
@@ -305,7 +306,7 @@ impl Gui {
         }
     }
 
-    fn start(&mut self, url: String, track: Option<(Quality, String)>) {
+    pub fn start(&mut self, url: String, track: Option<(Quality, String)>) {
         let q = &self.quick;
         let checksum = Some(q.checksum.trim().to_owned()).filter(|c| !c.is_empty());
         let (quality, title) = track.unzip();
@@ -323,14 +324,15 @@ impl Gui {
         if link.is_empty() || self.quick.busy {
             return;
         }
-        (self.quick.url, self.quick.page, self.quick.busy) = (link.clone(), None, true);
+        (self.quick.url, self.quick.page, self.quick.folder, self.quick.busy) = (link.clone(), None, None, true);
         self.quick.error.clear();
         let (app, url) = (self.app.clone(), link.clone());
         self.later(async move { app.engine.inspect(&url, vec![]).await.map_err(text) }, |g, answer| {
             g.quick.busy = false;
             match answer {
                 Ok(Found::Page(p)) => (g.quick.more, g.quick.page) = (false, Some((link, p.title, p.tracks))),
-                Ok(_) => g.start(link, None),
+                Ok(Found::Folder { name, files }) => (g.quick.more, g.quick.folder) = (false, Some((name, files))),
+                Ok(Found::File { .. }) => g.start(link, None),
                 Err(e) => g.quick.error = e,
             }
         });
@@ -341,7 +343,7 @@ impl Gui {
         let focused = ui.memory(|m| m.has_focus(id));
         ui.painter().rect(rect, 6.0, ELEVATED, Stroke::new(1.0, if focused { STRONG } else { SUBTLE }), egui::StrokeKind::Inside);
         let text = Rect::from_min_max(rect.min + vec2(12.0, 0.0), rect.max - vec2(if self.quick.busy { 126.0 } else { 102.0 }, 0.0));
-        let r = Field { hint: "Paste a file or video link", label: "Link to download", ..Default::default() }.inside(ui, id, &mut self.quick.url, text);
+        let r = Field { hint: "Paste a link to a file, folder, video or torrent", label: "Link to download", ..Default::default() }.inside(ui, id, &mut self.quick.url, text);
         if std::mem::take(&mut self.quick.focus) {
             r.request_focus();
         }
@@ -359,14 +361,14 @@ impl Gui {
                 self.open_palette();
             }
             if icon_button(ui, Icon::SlidersHorizontal, "Checksum and speed cap", self.quick.more) {
-                (self.quick.page, self.quick.more) = (None, !self.quick.more);
+                (self.quick.page, self.quick.folder, self.quick.more) = (None, None, !self.quick.more);
             }
             if self.quick.busy {
                 let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                 paint_icon(ui, Icon::LoaderCircle, r.center(), 15.0, DIM);
             }
         });
-        if self.quick.error.is_empty() && self.quick.page.is_none() && !self.quick.more {
+        if self.quick.error.is_empty() && self.quick.page.is_none() && self.quick.folder.is_none() && !self.quick.more {
             return;
         }
         let popup = Area::new(Id::unique("quick popup")).order(Order::Foreground).fixed_pos(pos2(rect.left(), rect.bottom() + 8.0)).show(ui.ctx(), |ui| {
@@ -402,6 +404,19 @@ impl Gui {
                     }
                 }
             });
+        } else if let Some((name, files)) = &self.quick.folder {
+            head(name).show(ui);
+            ui.add_space(4.0);
+            t(format!("A folder with {} files", files.len())).dim().show(ui);
+            ui.add_space(12.0);
+            if button("Download all").enabled(!self.quick.busy).show(ui) {
+                let (app, files) = (self.app.clone(), files.clone());
+                self.quick.busy = true;
+                self.later(async move { app.engine.add_folder(files, vec![]).await.map_err(text) }, |g, answer| match answer {
+                    Ok(_) => (g.quick, g.page) = (QuickAdd::default(), Page::Downloads),
+                    Err(e) => (g.quick.busy, g.quick.error) = (false, e),
+                });
+            }
         } else if self.quick.more {
             t("SHA-256 or MD5 checksum, to verify the file").size(12.0).dim().show(ui);
             ui.add_space(4.0);

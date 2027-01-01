@@ -1,5 +1,5 @@
 import { connect, offer } from "./link.js";
-import { DEFAULTS, host, skipsSite } from "./rules.js";
+import { DEFAULTS, files, host, isExtension, skipsSite } from "./rules.js";
 
 const $ = (id) => document.getElementById(id);
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -93,7 +93,14 @@ async function choose(button, what) {
   }));
 }
 
-const fileName = (url) => decodeURIComponent(new URL(url).pathname.split("/").pop()) || host(url);
+function fileName(url) {
+  const last = new URL(url).pathname.split("/").pop();
+  try {
+    return decodeURIComponent(last) || host(url);
+  } catch {
+    return last; // a lone % in it
+  }
+}
 const media = web ? ((await chrome.storage.session.get(`tab${tab.id}`))[`tab${tab.id}`] ?? []) : [];
 $("media").append(...media.map((m) => line(m.kind, fileName(m.url), ["HLS", "DASH"].includes(m.kind) ? host(m.url) : size(m.size) || host(m.url), async (b) => {
   const what = await offer(m.url, m.referer || tab.url);
@@ -108,6 +115,42 @@ $("page").onclick = () => {
   $("media").prepend(b);
   $("page").disabled = true;
   b.click();
+};
+
+/** Runs in the page. */
+const readLinks = () => [...document.querySelectorAll("a[href], area[href]")].map((a) => ({ url: a.href, download: a.hasAttribute("download") }));
+
+async function listFiles() {
+  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readLinks });
+  const list = files(result);
+  if (!list.length) throw new Error("This page has no links to files.");
+  const all = line("ALL", `Download all ${list.length} files`, "", async () => {
+    const { count, error } = await chrome.runtime.sendMessage({ urls: list.map((f) => f.url), page: tab.url, folder: tab.title || site });
+    if (error) throw new Error(error);
+    return count === list.length ? "Added" : `${count} added`;
+  });
+  const name = (f) => (f.kind === "MAGN" ? new URL(f.url).searchParams.get("dn") || "Magnet link" : fileName(f.url));
+  // shortcut: shows the first 200, as a longer list is no use in a popup; the button above takes all of them.
+  $("media").prepend(...(list.length > 1 ? [all] : []), ...list.slice(0, 200).map((f) => line(f.kind, name(f), host(f.url), async () => {
+    await (await connect(true))("downloads", await offer(f.url, tab.url));
+    return "Added";
+  })));
+}
+
+const whole = isExtension(tab?.url ?? "") ? "Download this extension" : /^(index of|directory listing for) /i.test(tab?.title ?? "") ? "Download this folder" : "";
+if (whole) $("files").textContent = whole;
+$("files").disabled = !web;
+$("files").onclick = async () => {
+  $("files").disabled = true;
+  problem();
+  try {
+    if (!whole) return await listFiles();
+    const { count } = await (await connect(true))("downloads", await offer(tab.url, null));
+    $("files").textContent = count ? `Added ${count} files` : "Added";
+  } catch (e) {
+    problem(e);
+    $("files").disabled = false;
+  }
 };
 
 await status(false);

@@ -1,6 +1,6 @@
 // What to take over and what counts as a video. No browser APIs, so that Node can test it.
 
-export const DEFAULTS = { on: true, minMB: 1, skipTypes: [], skipSites: [] };
+export const DEFAULTS = { on: true, minMB: 0, skipTypes: [], skipSites: [] };
 
 export function host(url) {
   try {
@@ -28,8 +28,27 @@ export function wants(item, prefs) {
   if (!prefs.on || !/^https?:/.test(item.url)) return false;
   if (skipsSite(item.url, prefs.skipSites) || skipsSite(item.page, prefs.skipSites)) return false;
   if (prefs.skipTypes.includes(typeOf(item.name))) return false;
-  return item.size < 0 || item.size >= prefs.minMB * 1e6;
+  return item.size < 0 || typeOf(item.name) === "torrent" || item.size >= prefs.minMB * 1e6;
 }
+
+const PAGES = ["htm", "html", "xhtml", "shtml", "php", "asp", "aspx", "jsp", "jspx", "do", "cgi", "cfm"];
+
+/** The files among a page's links, each once. links: { url, download }, where download says that the page calls it one. */
+export function files(links) {
+  const all = new Map();
+  for (const { url, download } of links) {
+    if (/^magnet:/i.test(url)) all.set(url, "MAGN");
+    else if (/^(https?|ftp):/.test(url)) {
+      const type = typeOf(new URL(url).pathname);
+      if (download || (/[a-z]/.test(type) && !PAGES.includes(type))) all.set(url.split("#")[0], type.toUpperCase().slice(0, 4) || "FILE");
+    }
+  }
+  return [...all].map(([url, kind]) => ({ url, kind }));
+}
+
+/** The page of one extension in the stores of Chrome, Edge or Firefox. */
+export const isExtension = (url) =>
+  /^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|microsoftedge\.microsoft\.com\/addons)\/detail\/|^https:\/\/addons\.mozilla\.org\/.*\/addon\/[^/]/.test(url);
 
 const STREAMS = { m3u8: "HLS", mpd: "DASH" };
 const FILES = ["mp4", "webm", "mkv", "mov", "m4v", "flv", "avi", "mp3", "m4a", "ogg", "opus", "flac", "wav", "aac"];
