@@ -51,11 +51,13 @@ pub struct AppPrefs {
     pub auto_extract: bool,
     /// Then moves them to the Recycle Bin, if everything was all right.
     pub delete_archives: bool,
+    /// Frees each archive while it is unpacked, so that the disk never holds both.
+    pub save_space: bool,
 }
 
 impl Default for AppPrefs {
     fn default() -> Self {
-        AppPrefs { running: 3, slow: false, slow_rate: 1_000_000, auto_extract: false, delete_archives: false }
+        AppPrefs { running: 3, slow: false, slow_rate: 1_000_000, auto_extract: false, delete_archives: false, save_space: false }
     }
 }
 

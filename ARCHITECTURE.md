@@ -250,6 +250,12 @@ All return `{ version, config, active, rules, problems, error, traffic, probe }`
 - Auto-Extract starts when a download finishes, and for a split archive when its last part does. With "delete
   afterwards", the archive goes to the Recycle Bin, but only if 7-Zip found no fault at all.
 
+- **Saving space** (`space.rs`, as HatchZip does). Files are unpacked in groups of about 256 MB. Once a group is complete,
+  checked and written to the disk itself, its data in the archive becomes a hole, which NTFS frees at once. The index
+  stays, so 7-Zip can open the rest at any time. A journal in the archive's `netforge` stream says how far this came, so
+  after a stop or a power failure, extracting again goes on. It works for ZIP, 7z with several blocks and RAR 5 that isn't
+  solid, also split and locked. All others, and those on FAT or exFAT, need the full room and then go to the Recycle Bin.
+
 ### Installer
 
 For one Windows user, without administrator rights, into `%LOCALAPPDATA%\Programs\NetForge`. Only App Routing asks

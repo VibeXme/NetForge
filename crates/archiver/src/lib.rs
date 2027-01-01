@@ -1,10 +1,12 @@
 //! Opens, tests and makes archives with 7-Zip as a separate program.
 //!
 //! Everything is unpacked into a hidden folder beside its destination and only moved out when it is complete.
-//! So nothing half finished is left behind, and no existing file is ever replaced.
+//! So nothing half finished is left behind, and no existing file is ever replaced. `space` does this in parts, for disks
+//! without room for the archive and its files at once.
 
 mod name;
 mod seven;
+mod space;
 
 use std::io::{self, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -63,6 +65,14 @@ pub struct Entry {
     pub modified: Option<String>,
     pub encrypted: bool,
     pub link: bool,
+    /// A copy of another entry, which has to be unpacked with it.
+    #[serde(skip)]
+    pub tied: bool,
+    /// Where it starts in a ZIP, and its block in a 7z.
+    #[serde(skip)]
+    pub offset: Option<u64>,
+    #[serde(skip)]
+    pub block: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +81,17 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// The list may be incomplete.
     pub damaged: bool,
+    /// A part of it is already unpacked and gone. Extracting goes on with the rest.
+    pub started: bool,
+    /// What 7-Zip says about the archive itself.
+    #[serde(skip)]
+    head: String,
+}
+
+impl Listing {
+    fn head(&self, key: &str) -> Option<&str> {
+        self.head.lines().filter_map(|l| l.strip_prefix(key)?.strip_prefix(" = ")).next_back().map(str::trim)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,7 +115,19 @@ pub struct Extract {
     /// The folder in the archive that the picks are in. Its own path isn't repeated on the disk.
     #[serde(default)]
     pub base: String,
+    /// Frees the archive bit by bit while it is unpacked, and removes it at the end. Only where its format allows that.
+    #[serde(default)]
+    pub save_space: bool,
+    /// Bytes to unpack before the archive gives up their space.
+    #[serde(default = "batch")]
+    pub batch: u64,
 }
+
+fn batch() -> u64 {
+    BATCH
+}
+
+pub const BATCH: u64 = 256_000_000;
 
 #[derive(Debug)]
 pub struct Extracted {
@@ -104,6 +137,8 @@ pub struct Extracted {
     pub clean: bool,
     /// Links in the archive. They could lead out of the folder, so they aren't made.
     pub links: usize,
+    /// The archive is gone, as it was freed along the way.
+    pub freed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,7 +179,7 @@ impl Archiver {
     pub fn list(&self, archive: &Path, password: Option<&str>, progress: &Progress) -> Result<Listing> {
         let archive = open(archive)?;
         let (text, result) = self.0.read(&archive, &["l", "-slt"], password, progress);
-        let listing = parse(&String::from_utf8_lossy(&text), &name::stem(&archive));
+        let listing = Listing { started: space::started(&archive), ..parse(&String::from_utf8_lossy(&text), &name::stem(&archive)) };
         match result {
             Ok(_) => Ok(listing),
             Err(Error::Other(_) | Error::Missing) if !listing.entries.is_empty() => Ok(Listing { damaged: true, ..listing }),
@@ -154,7 +189,11 @@ impl Archiver {
 
     /// Reads everything and compares the checksums. False means that something is odd, but nothing is lost.
     pub fn test(&self, archive: &Path, password: Option<&str>, progress: &Progress) -> Result<bool> {
-        self.0.read(&open(archive)?, &["t"], password, progress).1
+        let archive = open(archive)?;
+        if space::started(&archive) {
+            return other("A part of this archive is already unpacked and gone, so it can't be tested. Extract it to go on.");
+        }
+        self.0.read(&archive, &["t"], password, progress).1
     }
 
     pub fn extract(&self, job: &Extract, password: Option<&str>, progress: &Progress) -> Result<Extracted> {
@@ -167,7 +206,18 @@ impl Archiver {
         if picked.is_empty() {
             return other("There is nothing to unpack.");
         }
+        if listing.started && !job.pick.is_empty() {
+            return other("A part of this archive is already unpacked and gone. Extract all of it to go on.");
+        }
         std::fs::create_dir_all(&job.to)?;
+        if listing.started || job.save_space && job.pick.is_empty() {
+            if let Some(done) = space::extract(self, &archive, job, &listing, password, progress)? {
+                return Ok(done);
+            }
+            if listing.started {
+                return other("This archive was partly unpacked, but it changed since then or its disk can't free it in parts.");
+            }
+        }
         let to = std::path::absolute(&job.to)?;
         let need: u64 = picked.iter().filter_map(|e| e.size).fold(0, u64::saturating_add);
         if let Some(room) = room(&to) && need > room {
@@ -211,7 +261,7 @@ impl Archiver {
                 if tops.len() == 1 { last } else { to }
             }
         };
-        Ok(Extracted { path, clean: clean && !listing.damaged, links: picked.iter().filter(|e| e.link).count() })
+        Ok(Extracted { path, clean: clean && !listing.damaged, links: picked.iter().filter(|e| e.link).count(), freed: false })
     }
 
     /// Returns the archive, or its first part.
@@ -428,11 +478,14 @@ fn parse(text: &str, stem: &str) -> Listing {
             "Modified" => e.modified = some().map(|v| v.chars().take(19).collect()),
             "Encrypted" => e.encrypted = value == "+",
             "Symbolic Link" => e.link |= !value.is_empty(),
+            "Hard Link" | "Copy Link" => e.tied |= !value.is_empty(),
+            "Offset" => e.offset = value.parse().ok(),
+            "Block" => e.block = value.parse().ok(),
             _ => {}
         }
     }
     if entries.len() == 1 && body.lines().all(|l| !l.starts_with("Path = ")) {
         entries[0].path = stem.into();
     }
-    Listing { kind, entries, damaged: false }
+    Listing { kind, entries, damaged: false, started: false, head: head.into() }
 }

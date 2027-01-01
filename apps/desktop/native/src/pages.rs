@@ -45,6 +45,11 @@ impl Gui {
                     self.save_app(|p| p.delete_archives = !p.delete_archives);
                 }
             });
+            setting(ui, Some("Save space while unpacking"), "Frees each archive bit by bit, so the disk never holds both it and its files. The archive is gone afterwards.", 28.0, |ui| {
+                if switch(ui, p.save_space, "Save space while unpacking") {
+                    self.save_app(|p| p.save_space = !p.save_space);
+                }
+            });
         });
     }
 

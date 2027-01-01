@@ -15,11 +15,25 @@ use crate::{Error, Result, name, other};
 pub struct Progress {
     percent: AtomicU8,
     cancel: AtomicBool,
+    /// What came before this run of 7-Zip and its own part, in percent. No part means all of it.
+    past: AtomicU8,
+    part: AtomicU8,
 }
 
 impl Progress {
     pub fn percent(&self) -> u8 {
         self.percent.load(Relaxed)
+    }
+
+    pub(crate) fn share(&self, past: u64, part: u64, total: u64) {
+        let percent = |n: u64| (u128::from(n) * 100 / u128::from(total.max(1))) as u8;
+        self.past.store(percent(past), Relaxed);
+        self.part.store(percent(part).max(1), Relaxed);
+    }
+
+    fn set(&self, percent: u8) {
+        let part = match self.part.load(Relaxed) { 0 => 100, p => u32::from(p) };
+        self.percent.store((u32::from(self.past.load(Relaxed)) + u32::from(percent) * part / 100).min(100) as u8, Relaxed);
     }
 
     pub fn cancel(&self) {
@@ -176,7 +190,7 @@ fn watch(mut from: impl Read, progress: Option<&Progress>) -> String {
             let percent = text.split_once('%').and_then(|(n, _)| n.parse::<u8>().ok());
             if let Some(p) = percent {
                 if let Some(to) = progress {
-                    to.percent.store(p.min(100), Relaxed);
+                    to.set(p.min(100));
                 }
             } else if !text.is_empty() && !text.contains("M Scan") && kept.len() < 20_000 {
                 kept += text;

@@ -187,7 +187,7 @@ impl Gui {
     fn extract(&mut self, place: Place, pick: Vec<String>, to: Option<PathBuf>) {
         let Some(o) = &self.desk.open else { return };
         let base = if pick.is_empty() { String::new() } else { o.at.clone() };
-        let job = Extract { archive: o.path.clone(), to: to.unwrap_or_else(|| o.to.clone()), place, pick, base };
+        let job = Extract { archive: o.path.clone(), to: to.unwrap_or_else(|| o.to.clone()), place, pick, base, save_space: self.prefs.save_space, batch: archiver::BATCH };
         self.app.archives.start(Work::Extract(job), o.password.clone(), false, false);
     }
 
@@ -230,6 +230,10 @@ impl Gui {
             if button("Test Integrity").enabled(listed).show(ui) {
                 let o = self.desk.open.as_ref().unwrap();
                 self.app.archives.start(Work::Test { archive: o.path.clone() }, o.password.clone(), false, false);
+            }
+            let on = self.prefs.save_space;
+            if chip(ui, "Save space", on, None, false).on_hover_text("Frees the archive bit by bit while it is unpacked, so the disk never holds both. The archive is gone afterwards.").clicked() {
+                self.save_app(|p| p.save_space = !on);
             }
         });
         area(ui, bar.shrink2(vec2(16.0, 8.0)), "add", from_right(), |ui| {
@@ -382,6 +386,9 @@ impl Gui {
             }
             if let Some(l) = &listed {
                 num(format!("{} {}", l.0.kind, size(l.1[""].size))).dim().show(ui);
+                if l.0.started {
+                    t("Partly unpacked. Extract to go on").color(WARN).show(ui);
+                }
                 if l.0.damaged {
                     t("Damaged, so files may be missing").color(WARN).show(ui);
                 }

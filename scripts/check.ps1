@@ -1,14 +1,17 @@
 #Requires -Version 7
-# Builds and tests everything. Run from anywhere. -Installer also makes the setup, which takes some minutes more.
-param([switch]$Installer)
+# Builds and tests everything. Run from anywhere. -Installer also makes the setup, which takes some minutes more,
+# and -NoTests makes only that.
+param([switch]$Installer, [switch]$NoTests)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 function Invoke-Step($what, [scriptblock]$do) { Write-Host "== $what"; & $do; if ($LASTEXITCODE) { throw "$what failed" } }
 Push-Location "$PSScriptRoot\.."
 try {
-    Invoke-Step 'clippy' { cargo clippy --workspace --all-targets -- -D warnings }
-    Invoke-Step 'tests' { cargo test --workspace }
-    Invoke-Step 'extension' { node --test "extension/rules.test.js" }
+    if (-not $NoTests) {
+        Invoke-Step 'clippy' { cargo clippy --workspace --all-targets -- -D warnings }
+        Invoke-Step 'tests' { cargo test --workspace }
+        Invoke-Step 'extension' { node --test "extension/rules.test.js" }
+    }
     if ($Installer) {
         # Keeps the builder's user name and folders out of the programs.
         $cargo = $env:CARGO_HOME ?? "$HOME\.cargo"

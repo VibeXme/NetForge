@@ -14,6 +14,7 @@ program uses. Written in Rust with a native window: no web view, no Electron.
   policies: no driver, and nothing is injected into programs or games.
 - **Quality of Service** marks the packets of games and calls, and slows NetForge's downloads down when the ping rises.
 - **Archiver** opens ZIP, 7z, RAR, TAR, GZ, BZ2, XZ and ZST, also locked and split ones, and makes ZIP, 7z and TAR.
+  **Save space** frees the archive bit by bit while it unpacks, so the disk never has to hold both.
 - **Browser extension** for Edge, Chrome, Brave and Firefox that hands downloads to NetForge.
 
 ![App Routing](docs/routing.png)
@@ -61,6 +62,9 @@ Windows may warn about it.
 - Windows looks up names (DNS) for all programs itself, so those lookups don't follow a program's rule.
 - Most internet providers remove packet marks, so those mainly help inside your own network.
 - A download can only use several connections if the server supports ranges.
+
+- **Save space** works for ZIP, 7z with several blocks and RAR 5 that isn't solid, on NTFS disks. Other archives need the full
+  room, and go to the Recycle Bin afterwards. 7-Zip's default settings make one solid block for anything up to a few GB.
 
 ## License
 

@@ -251,7 +251,7 @@ impl Gui {
     /// Unpacks beside the archive, into a folder of its own where it needs one.
     pub fn unpack(&mut self, archive: PathBuf) {
         let Some(to) = archive.parent().map(Into::into) else { return };
-        self.app.archives.start(Work::Extract(Extract { archive, to, place: Place::Smart, pick: vec![], base: String::new() }), None, false, false);
+        self.app.archives.start(Work::Extract(Extract { archive, to, place: Place::Smart, pick: vec![], base: String::new(), save_space: self.prefs.save_space, batch: archiver::BATCH }), None, false, false);
     }
 
     /// A field that keeps its text while it is being changed. Gives what is typed, and true once it is complete.

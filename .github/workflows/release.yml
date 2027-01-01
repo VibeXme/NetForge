@@ -1,0 +1,51 @@
+# A tag like v0.2.0 builds the setup from this source and publishes it. Run scripts/check.ps1 before, as this has no tests.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  setup:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: choco install nsis -y --no-progress
+      - run: ./scripts/fetch-tools.ps1
+      - run: ./scripts/check.ps1 -Installer -NoTests
+      - name: Publish
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG.TrimStart('v')
+          $setup = Get-Item "target/release/NetForge_${version}_x64-setup.exe"
+          $ffmpeg = ((./tools/ffmpeg.exe -version)[0] -split ' ')[2]
+          $commit = [regex]::Match($ffmpeg, '-g([0-9a-f]+)').Groups[1].Value
+          $seven = (Get-Item tools/7z.exe).VersionInfo.FileVersion
+          $ytdlp = ./tools/yt-dlp.exe --version
+          @"
+          **Install:** download ``$($setup.Name)`` below and open it. Windows 11, 64-bit. Administrator rights aren't needed. The setup isn't signed, so Windows may warn about it.
+
+          SHA-256: ``$((Get-FileHash $setup).Hash.ToLower())``
+
+          **Browser extension:** see [the steps in the readme](https://github.com/$env:GITHUB_REPOSITORY#browser-extension).
+
+          **Included programs,** unchanged and under their own licenses:
+
+          - ffmpeg and ffprobe ``$ffmpeg``, GPL 3. Source: [FFmpeg at $commit](https://github.com/FFmpeg/FFmpeg/tree/$commit), built with [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds)
+          - 7-Zip ``$seven``, LGPL with the unRAR restriction. Source: [ip7z/7zip](https://github.com/ip7z/7zip/releases/tag/$seven)
+          - yt-dlp ``$ytdlp``, Unlicense. Source: [yt-dlp/yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/$ytdlp)
+          "@ | Set-Content notes.md
+          # A draft with this tag is used when there is one.
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE) { gh release create $env:TAG --draft --title "NetForge $version" --notes-file notes.md }
+          gh release upload $env:TAG $setup.FullName --clobber
+          if ($LASTEXITCODE) { throw 'The setup could not be uploaded' }
+          gh release edit $env:TAG --draft=false --notes-file notes.md
+          if ($LASTEXITCODE) { throw 'The release could not be published' }

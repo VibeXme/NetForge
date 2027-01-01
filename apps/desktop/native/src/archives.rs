@@ -209,7 +209,11 @@ impl Inner {
                 if !done.clean {
                     note += ". 7-Zip noticed something odd, so look at the files";
                 }
-                if recycle && done.clean && done.links == 0 {
+                // Some archives can't be freed in parts.
+                let recycle = recycle || job.save_space && job.pick.is_empty();
+                if done.freed {
+                    note += ". The archive was freed along the way";
+                } else if recycle && done.clean && done.links == 0 {
                     note += match archiver::recycle(&archiver::volumes(&job.archive)) {
                         Ok(()) => ". The archive is in the Recycle Bin",
                         Err(_) => ". The archive couldn't be moved to the Recycle Bin",
@@ -242,7 +246,7 @@ pub fn arrived(app: &App, arrivals: &mut Arrivals, list: &[dl_engine::View]) {
         let Some(path) = v.path.as_ref().filter(|p| archiver::is_archive(p)) else { continue };
         let more = list.iter().filter(|o| !done(o)).filter_map(|o| o.path.as_ref()).any(|p| archiver::together(p, path));
         if v.options.extract.unwrap_or(prefs.auto_extract) && !more && let Some(to) = path.parent() {
-            let job = Extract { archive: path.clone(), to: to.into(), place: Place::Smart, pick: vec![], base: String::new() };
+            let job = Extract { archive: path.clone(), to: to.into(), place: Place::Smart, pick: vec![], base: String::new(), save_space: prefs.save_space, batch: archiver::BATCH };
             app.archives.start(Work::Extract(job), None, true, prefs.delete_archives);
         }
     }
@@ -318,7 +322,7 @@ mod tests {
         let pack = Create { sources: vec![dir.join("a.txt")], dir: dir.clone(), name: "p".into(), format: archiver::Format::Seven, level: 1, threads: 0, volume: 0 };
         let id = archives.start(Work::Create(pack), Some("pass".into()), false, false);
         assert_eq!(wait(id).unwrap().0, Stage::Done);
-        let job = |archive: &str| Work::Extract(Extract { archive: dir.join(archive), to: dir.join("out"), place: Place::Smart, pick: vec![], base: String::new() });
+        let job = |archive: &str| Work::Extract(Extract { archive: dir.join(archive), to: dir.join("out"), place: Place::Smart, pick: vec![], base: String::new(), save_space: false, batch: archiver::BATCH });
         let id = archives.start(job("p.7z"), None, false, false);
         assert_eq!(wait(id).unwrap().0, Stage::Locked);
         archives.again(id, Some("wrong".into()));
