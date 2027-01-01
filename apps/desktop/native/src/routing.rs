@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use multi_nic::{AdapterSource, System};
 use net_router::core::Status;
-use net_router::link::{Answer as Reply, Ask, PIPE, ask};
+use net_router::link::{Answer as Reply, Ask, PIPE, ask, is_current};
 use net_router::probe::Probe;
 use net_router::programs;
 use net_router::rules::{Config, Tier};
@@ -72,7 +72,7 @@ fn show(reply: Reply) -> Routing {
     let view = |status: Status| RuleView { running: runs(&status), anti_cheat: programs::anti_cheat(&status.rule.exe), status };
     let problem = reply.error.clone().or_else(|| (!reply.problems.is_empty()).then(|| reply.problems.join(". ")));
     Routing {
-        service: if reply.version == env!("CARGO_PKG_VERSION") { "on" } else { "old" },
+        service: if is_current(&reply.version) { "on" } else { "old" },
         active: reply.active, config: reply.config, rules: reply.rules.into_iter().map(view).collect(), reserved, busy, problem,
     }
 }

@@ -44,6 +44,13 @@ pub enum Ask {
     Probe { adapter: String },
 }
 
+/// The service's own version. Raise it when the service changes, so that the app offers to update it, which needs administrator rights.
+pub const VERSION: &str = "0.3.0";
+/// Whether a service with this version is the same as this one.
+pub fn is_current(version: &str) -> bool {
+    [VERSION, "0.2.0"].contains(&version)
+}
+
 /// Older services leave out what they don't know.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -103,7 +110,7 @@ impl<E: Enforcer> Hub<E> {
         };
         self.refresh();
         let core = &self.core;
-        Answer { version: env!("CARGO_PKG_VERSION").into(), config: core.config().clone(), active: core.active(), rules: core.status().to_vec(), problems: core.problems(), error, ..answer }
+        Answer { version: VERSION.into(), config: core.config().clone(), active: core.active(), rules: core.status().to_vec(), problems: core.problems(), error, ..answer }
     }
 }
 

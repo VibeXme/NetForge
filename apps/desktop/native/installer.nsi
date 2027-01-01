@@ -40,6 +40,7 @@ VIAddVersionKey LegalCopyright "NetForge"
 
 ; Windows lets nobody write to a program that runs.
 !macro WAIT_UNTIL_CLOSED
+  StrCpy $1 0
   ${If} ${FileExists} "$INSTDIR\${APP}"
     ${Do}
       ClearErrors
@@ -47,6 +48,13 @@ VIAddVersionKey LegalCopyright "NetForge"
       ${IfNot} ${Errors}
         FileClose $0
         ${ExitDo}
+      ${EndIf}
+      ; An update starts while NetForge still closes.
+      ${If} ${Silent}
+      ${AndIf} $1 < 60
+        IntOp $1 $1 + 1
+        Sleep 500
+        ${Continue}
       ${EndIf}
       MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "NetForge is open. Close it, then choose Retry. Downloads go on later where they stopped." /SD IDCANCEL IDRETRY +3
       SetErrorLevel 5
@@ -125,6 +133,14 @@ Section
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" $0
+
+  ; "Update now" in NetForge opens it again.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/REOPEN" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${APP}"'
+  ${EndIf}
 SectionEnd
 
 Section Uninstall

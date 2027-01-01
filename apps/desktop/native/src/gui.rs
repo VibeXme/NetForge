@@ -95,6 +95,10 @@ pub struct Gui {
     pub routing: Option<Arc<Routing>>,
     pub programs: Arc<Vec<Seen>>,
     pub problem: String,
+    /// A new version that is installed when NetForge closes.
+    pub update: Option<crate::update::Ready>,
+    /// Install it although updates are off, and open NetForge again.
+    reopen: bool,
     pub received: HashMap<String, VecDeque<u64>>,
     pub sent: HashMap<String, VecDeque<u64>>,
     pub samples: HashMap<i64, VecDeque<Sample>>,
@@ -123,7 +127,7 @@ fn keep(values: &mut VecDeque<u64>, new: u64) {
 impl Gui {
     pub fn new(app: Arc<App>, news: Receiver<Job>, rt: tokio::runtime::Runtime, rail: PathBuf) -> Self {
         Gui {
-            prefs: app.engine.app_prefs(), bridge: bridge::status(&app).ok(), narrow: std::fs::read(&rail).is_ok_and(|t| t == b"narrow"), app, news, rt: Some(rt), dialog: None, rail,
+            prefs: app.engine.app_prefs(), update: None, reopen: false, bridge: bridge::status(&app).ok(), narrow: std::fs::read(&rail).is_ok_and(|t| t == b"narrow"), app, news, rt: Some(rt), dialog: None, rail,
             page: Page::Downloads, adapters: Arc::default(), downloads: Arc::default(), tasks: Arc::default(), routing: None, programs: Arc::default(), problem: String::new(),
             received: HashMap::new(), sent: HashMap::new(), samples: HashMap::new(), sampled: None, open: None, connections: true, quick: QuickAdd { focus: true, ..Default::default() }, palette: None, front: None,
             drafts: HashMap::new(), icons: HashMap::new(), view: RoutingView::default(), desk: Desk::default(),
@@ -718,6 +722,20 @@ impl Gui {
         rect = rest;
         rect
     }
+
+    fn update_bar(&mut self, ui: &mut Ui, rect: Rect) -> Rect {
+        let Some(new) = &self.update else { return rect };
+        let (bar, rest) = rect.split_top_bottom_at_y(rect.top() + 48.0);
+        ui.painter().rect_filled(bar, 0.0, SURFACE);
+        hline(ui, bar.x_range(), bar.bottom() - 1.0);
+        let words = format!("NetForge {} is ready.{}", new.version, if self.prefs.auto_update { " It installs when you close NetForge." } else { "" });
+        area(ui, Rect::from_min_max(bar.min + vec2(16.0, 15.0), bar.max - vec2(150.0, 0.0)), "update", down(), |ui| t(&words).show(ui));
+        if area(ui, Rect::from_min_max(bar.min, bar.max - vec2(16.0, 0.0)), "update now", from_right(), |ui| button("Update now").show(ui)) {
+            self.reopen = true;
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
+        rest
+    }
 }
 
 impl eframe::App for Gui {
@@ -745,6 +763,9 @@ impl eframe::App for Gui {
             rt.shutdown_background();
         }
         routing::bye();
+        if let Some(new) = self.update.as_ref().filter(|_| self.reopen || self.prefs.auto_update) {
+            new.install(self.reopen);
+        }
     }
 }
 
@@ -768,6 +789,7 @@ impl Gui {
         let width = ui.ctx().animate_value_with_time(Id::unique("rail width"), if self.narrow { 56.0 } else { 200.0 }, 0.14);
         let (rail, main) = rest.split_left_right_at_x(rest.left() + width);
         let main = self.alert(ui, main);
+        let main = self.update_bar(ui, main);
         let layout = down();
         match self.page {
             Page::Downloads => area(ui, main, "downloads", layout, |ui| self.downloads_page(ui)),

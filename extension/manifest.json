@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NetForge Bridge",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Hands files, folders, torrents and videos to NetForge.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2kv1vDX7gK9p7pTnuVv4VKkLndhKw6am7TyWvJxdYysmyTaqKKjF6uzYjs8CO9ExWqNVJ+pvG7kpuUSwwENiDcjTg58nveTwT5zSh5zEnYj+550JXkkLJPKIjPbchPUrkjqFMz9lCa9JXg3ceJGvzRQCiLvnuL+Q9F81Upd411rM8KLPKarDf6D5I7IwPzi/a/GQ41tEUHSPn2R6yadcalzsgTNLzyjrQEOl2IobRlu9bnTxno+Ia1+b+fi1yDI6J0xzLtQuaMkXvgzCVKas85wIJsPckacT8Xy23L4NILxWA4EmZuZzZzmvM6pTuOa/mrjU3k99G76IhMyN8WFfbQIDAQAB",
   "minimum_chrome_version": "121",

@@ -1,6 +1,12 @@
 import { connect, offer } from "./link.js";
 import { DEFAULTS, mediaKind, sizeOf, skipsSite, typeOf, wants } from "./rules.js";
 
+// An update of NetForge replaces these files, but the browser goes on with those it has loaded.
+fetch(chrome.runtime.getURL("manifest.json"))
+  .then((r) => r.json())
+  .then((m) => void (m.version !== chrome.runtime.getManifest().version && chrome.runtime.reload()))
+  .catch(() => {}); // in the middle of an update
+
 const prefs = () => chrome.storage.local.get(DEFAULTS);
 
 // ---- Downloads

@@ -681,12 +681,16 @@ fn hash<D: sha2::Digest>(path: &Path) -> std::io::Result<String> {
     }
 }
 
+pub fn sha256(path: &Path) -> std::io::Result<String> {
+    hash::<sha2::Sha256>(path)
+}
+
 /// Compares the finished file with the checksum, if there is one.
 async fn check(job: &Job, path: PathBuf) -> Result<()> {
     let Some(want) = job.live.lock().unwrap().options.checksum.clone() else { return Ok(()) };
     job.live.lock().unwrap().stage = Some("checking");
     let md5 = want.len() == 32;
-    let got = spawn_blocking(move || if md5 { hash::<md5::Md5>(&path) } else { hash::<sha2::Sha256>(&path) });
+    let got = spawn_blocking(move || if md5 { hash::<md5::Md5>(&path) } else { sha256(&path) });
     if got.await.map_err(|e| Error::Disk(e.to_string()))?.map_err(disk)? == want { Ok(()) } else { Err(Error::Checksum) }
 }
 

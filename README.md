@@ -18,6 +18,7 @@ program uses. Written in Rust with a native window: no web view, no Electron.
 - **Archiver** opens ZIP, 7z, RAR, TAR, GZ, BZ2, XZ and ZST, also locked and split ones, and makes ZIP, 7z and TAR.
   **Save space** frees the archive bit by bit while it unpacks, so the disk never has to hold both.
 - **Browser extension** for Edge, Chrome, Brave and Firefox that hands downloads to NetForge.
+- **Automatic updates** from this page's releases, checked with SHA-256 and installed when NetForge closes. Settings turns them off.
 
 ![App Routing](docs/routing.png)
 
@@ -39,7 +40,8 @@ Right-click a link, picture or video and choose **Download with NetForge** to se
 - The switches turn it off everywhere or for one site. **Rules** sets the smallest size, file types and sites that stay in the
   browser.
 
-After an update of NetForge, click the reload arrow of NetForge Bridge on the browser's extensions page.
+The extension reloads itself after an update of NetForge. Coming from 0.3.0 or older, click the reload arrow of NetForge Bridge
+on the browser's extensions page once.
 
 Torrents use one connection, the fastest, and share what they have while they load, with at most 1 MB/s. Only download what you
 have the right to.

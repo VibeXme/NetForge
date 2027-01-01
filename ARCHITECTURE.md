@@ -57,6 +57,7 @@ netforge-rs/
         src/charts.rs        sparklines, chunk map, stacked speeds
         src/downloads.rs, networks.rs, routing_page.rs, archiver_page.rs, pages.rs
         src/archives.rs      archive tasks in the background, and Auto-Extract
+        src/update.rs        looks for a newer release, and runs its setup after NetForge has closed
         src/tests.rs         draws every page without a window and right-clicks in it
         installer.nsi        the setup
   extension/                 Manifest V3, one folder for Chromium and Firefox

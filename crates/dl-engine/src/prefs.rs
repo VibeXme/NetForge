@@ -53,11 +53,13 @@ pub struct AppPrefs {
     pub delete_archives: bool,
     /// Frees each archive while it is unpacked, so that the disk never holds both.
     pub save_space: bool,
+    /// Loads new versions of NetForge, and installs them when it closes.
+    pub auto_update: bool,
 }
 
 impl Default for AppPrefs {
     fn default() -> Self {
-        AppPrefs { running: 3, slow: false, slow_rate: 1_000_000, auto_extract: false, delete_archives: false, save_space: false }
+        AppPrefs { running: 3, slow: false, slow_rate: 1_000_000, auto_extract: false, delete_archives: false, save_space: false, auto_update: true }
     }
 }
 

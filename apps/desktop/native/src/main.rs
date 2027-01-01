@@ -14,6 +14,7 @@ mod routing;
 mod routing_page;
 #[cfg(test)]
 mod tests;
+mod update;
 
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
@@ -265,6 +266,9 @@ fn start(ctx: &egui::Context, data: PathBuf, rt: tokio::runtime::Runtime) -> Res
         bridge::start(&app);
     }
     routing::start(app.clone());
+    if !testing() {
+        update::start(app.clone(), &data);
+    }
     rt.spawn(telemetry(app.clone()));
     rt.spawn(downloads(app.clone()));
     Ok(Gui::new(app, rx, rt, data.join("sidebar")))

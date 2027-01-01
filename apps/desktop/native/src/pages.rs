@@ -50,6 +50,12 @@ impl Gui {
                     self.save_app(|p| p.save_space = !p.save_space);
                 }
             });
+            let about = concat!("Loads new versions from GitHub and installs them when you close NetForge. This is version ", env!("CARGO_PKG_VERSION"), ".");
+            setting(ui, Some("Automatic updates"), about, 28.0, |ui| {
+                if switch(ui, p.auto_update, "Automatic updates") {
+                    self.save_app(|p| p.auto_update = !p.auto_update);
+                }
+            });
         });
     }
 

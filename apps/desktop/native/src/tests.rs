@@ -208,3 +208,19 @@ fn rests_when_nothing_changes() {
         assert!(wait > Duration::from_millis(400), "draws again after {wait:?}");
     }
 }
+
+#[test]
+fn offers_the_update() {
+    let mut w = window(Page::Downloads);
+    assert!(w.query_by_label("Update now").is_none());
+    w.state_mut().update = Some(update::Ready { version: "9.9.9".into(), setup: "none.exe".into() });
+    w.run_ok();
+    w.get_by_label("Update now");
+    shot(&mut w, "update");
+    w.state_mut().page = Page::Settings;
+    w.run_ok();
+    w.get_all_by_label("Automatic updates").last().unwrap().click();
+    w.run_ok();
+    assert!(!w.state().prefs.auto_update);
+    shot(&mut w, "settings");
+}
